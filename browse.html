@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browse — The Video Library of Babel</title>
+<style>
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+.dot { cursor: pointer; margin: 0 1px; }
+.dot:hover { text-decoration: underline; }
+@media (max-width: 640px) {
+  .layout > tbody > tr { display: block; }
+  .layout > tbody > tr > td { display: block; width: 100% !important; box-sizing: border-box; text-align: left !important; }
+  #browse-canvas { max-width: 100%; aspect-ratio: 1; height: auto; }
+  #progress-bar { word-break: break-all; line-height: 2; }
+}
+</style>
+</head>
+<body bgcolor="white" text="black" link="navy" vlink="purple">
+<div style="padding:10px">
+
+<font size="2">[ <a href="index.html">HOME</a> | <a href="player.html">PLAYER</a> | <b>BROWSE</b> | <a href="find.html">FIND</a> | <a href="about.html">ABOUT</a> ]</font>
+<hr>
+
+<b>BROWSE THE LIBRARY</b>
+<br><br>
+
+<font size="2" id="progress-bar">&nbsp;</font>
+<br><br>
+
+<table class="layout" width="100%" cellpadding="6" cellspacing="4">
+<tr valign="top">
+
+<td width="58%">
+
+  <table width="100%" cellpadding="14" bgcolor="#f9f9f4">
+  <tr><td>
+
+    <font size="5"><b><span id="lvl-name">&mdash;</span></b></font>
+    <font size="2" color="#666">&nbsp;&nbsp;<span id="lvl-num">&mdash;</span></font>
+    <br><br>
+    <font size="2"><i><span id="lvl-desc">&mdash;</span></i></font>
+    <br><br>
+    <b>Call no.&nbsp;</b>
+    <tt id="lvl-code" style="font-size:13px; letter-spacing:3px;">&mdash;</tt>
+    <br><br>
+    <input type="button" value="&lt;&lt; PREV" onclick="doPrev()" style="font-size:13px; padding:4px 10px;">
+    &nbsp;
+    <input type="button" value="RAND" onclick="doRand()" style="font-size:13px; padding:4px 10px;">
+    &nbsp;
+    <input type="button" value="NEXT &gt;&gt;" onclick="doNext()" style="font-size:13px; padding:4px 10px;">
+
+  </td></tr>
+  </table>
+  <br>
+
+  <span id="btn-ascend"></span>&nbsp;&nbsp;<span id="btn-descend"></span>
+
+  <br><br>
+  <hr>
+  <font size="2"><b>Your current location</b> &mdash; click any level to navigate there:</font>
+  <br><br>
+  <table cellpadding="3" cellspacing="0" id="summary-table"></table>
+  <br>
+
+  <input type="button" value="RANDOMIZE ALL" onclick="randomAll()">
+  &nbsp;
+  <input type="button" value="COPY LINK" onclick="copyLink()">
+  &nbsp;
+  <input type="button" value="OPEN IN PLAYER" onclick="openInPlayer()">
+  <br>
+  <font size="1" color="#555" id="copy-msg"></font>
+
+</td>
+
+<td align="center">
+  <canvas id="browse-canvas" width="256" height="256"
+    style="border:1px solid #333; display:block; margin:0 auto;"></canvas>
+  <br>
+  <span id="frame-counter">Frame: 1 / 8</span>
+  &nbsp;
+  <input type="button" value="PAUSE" id="play-btn" onclick="togglePlay()">
+  <input type="button" value="|&lt;" onclick="stepFrame(-1)">
+  <input type="button" value="&gt;|" onclick="stepFrame(1)">
+  <br><br>
+  Speed:
+  <select onchange="speedMult = parseFloat(this.value)">
+    <option value="0.25">0.25x</option>
+    <option value="0.5">0.5x</option>
+    <option value="1" selected>1x</option>
+    <option value="2">2x</option>
+    <option value="4">4x</option>
+  </select>
+</td>
+
+</tr>
+</table>
+
+</div>
+<script src="babel.js"></script>
+<script>
+const canvas = document.getElementById('browse-canvas');
+let currentParts = LEVELS.map(lvl => '0'.repeat(lvl.bytes * 2));
+let currentIdx = 0;
+let vidBytes = new Uint8Array(N);
+let vidFrame = 0, playing = true, lastTick = 0, speedMult = 1;
+
+// Format first 8 bytes of a level hex value as "XX XX XX XX XX XX XX XX"
+function callNo(hex) {
+  return (hex || '').padStart(16, '0').slice(0, 16).toUpperCase().match(/.{2}/g).join(' ');
+}
+
+function buildSummaryTable() {
+  const tbl = document.getElementById('summary-table');
+  LEVELS.forEach((lvl, i) => {
+    const tr = document.createElement('tr');
+    tr.style.cursor = 'pointer';
+    tr.onclick = () => { currentIdx = i; renderUI(); };
+    tr.innerHTML =
+      '<td style="padding:2px 8px;"><font size="2" id="sum-name-' + i + '">' + lvl.name + '</font></td>' +
+      '<td style="padding:2px 8px;"><tt style="font-size:11px; letter-spacing:2px;" id="sum-code-' + i + '">— — — — — — — —</tt></td>';
+    tbl.appendChild(tr);
+  });
+}
+
+function renderUI() {
+  const lvl   = LEVELS[currentIdx];
+  const addr  = locationToAddress(currentParts);
+  vidBytes    = hexToBytes(addr);
+  vidFrame    = 0; lastTick = 0;
+  renderFrame(vidBytes, 0, canvas);
+  document.getElementById('frame-counter').textContent = 'Frame: 1 / ' + FRAMES;
+
+  // Main level card
+  document.getElementById('lvl-name').textContent = lvl.name.toUpperCase();
+  document.getElementById('lvl-num').textContent  = 'level ' + (currentIdx + 1) + ' of ' + LEVELS.length;
+  document.getElementById('lvl-desc').textContent = lvl.desc;
+  document.getElementById('lvl-code').textContent = callNo(currentParts[currentIdx]);
+
+  // Progress bar — ● visited/current, ○ future; each clickable
+  document.getElementById('progress-bar').innerHTML =
+    LEVELS.map((l, i) => {
+      const sym = i < currentIdx ? '&#11044;' : i === currentIdx ? '&#9658;' : '&#9675;';
+      return '<span class="dot" onclick="goTo(' + i + ')" title="' + l.name + '">' + sym + '</span>';
+    }).join(' ') + '&nbsp;&nbsp;<font color="#555">&mdash; ' + lvl.name + '</font>';
+
+  // Ascend / descend buttons
+  document.getElementById('btn-ascend').innerHTML = currentIdx > 0
+    ? '<input type="button" value="&#8593; ASCEND TO ' + LEVELS[currentIdx-1].name.toUpperCase() + '" onclick="goTo(' + (currentIdx-1) + ')">'
+    : '';
+  document.getElementById('btn-descend').innerHTML = currentIdx < LEVELS.length - 1
+    ? '<input type="button" value="&#8595; DESCEND TO ' + LEVELS[currentIdx+1].name.toUpperCase() + '" onclick="goTo(' + (currentIdx+1) + ')">'
+    : '<input type="button" value="&#9658; VIEW THIS REEL IN PLAYER" onclick="openInPlayer()" style="font-size:13px;">';
+
+  // Summary table: highlight current row, show call numbers
+  LEVELS.forEach((l, i) => {
+    const nameEl = document.getElementById('sum-name-' + i);
+    const codeEl = document.getElementById('sum-code-' + i);
+    if (!nameEl) return;
+    nameEl.innerHTML       = i === currentIdx ? '<b>' + l.name + '</b>' : l.name;
+    codeEl.textContent     = callNo(currentParts[i]);
+    nameEl.closest('tr').style.background = i === currentIdx ? '#fffff0' : '';
+  });
+
+  // Persist address in URL hash so this exact location is shareable
+  history.replaceState(null, '', '#' + addr);
+}
+
+function goTo(i)    { currentIdx = i; renderUI(); }
+function doPrev()   { currentParts = stepLevelParts(currentParts, currentIdx, -1); renderUI(); }
+function doNext()   { currentParts = stepLevelParts(currentParts, currentIdx,  1); renderUI(); }
+function doRand()   { currentParts = randomLevelParts(currentParts, currentIdx);   renderUI(); }
+
+function randomAll() {
+  currentParts = LEVELS.map((_, i) => randomLevelParts(currentParts, i)[i]);
+  renderUI();
+}
+
+function openInPlayer() {
+  window.location.href = 'player.html#' + locationToAddress(currentParts);
+}
+
+function copyLink() {
+  navigator.clipboard.writeText(window.location.href).then(() => {
+    const el = document.getElementById('copy-msg');
+    el.textContent = 'Link copied to clipboard.';
+    setTimeout(() => { el.textContent = ''; }, 3000);
+  });
+}
+
+function togglePlay() {
+  playing = !playing;
+  document.getElementById('play-btn').value = playing ? 'PAUSE' : 'PLAY';
+}
+function stepFrame(d) {
+  vidFrame = (vidFrame + d + FRAMES) % FRAMES;
+  renderFrame(vidBytes, vidFrame, canvas);
+  document.getElementById('frame-counter').textContent = 'Frame: ' + (vidFrame+1) + ' / ' + FRAMES;
+}
+function animLoop(ts) {
+  if (playing && ts - lastTick >= 1000 / (FPS * speedMult)) {
+    vidFrame = (vidFrame + 1) % FRAMES;
+    renderFrame(vidBytes, vidFrame, canvas);
+    document.getElementById('frame-counter').textContent = 'Frame: ' + (vidFrame+1) + ' / ' + FRAMES;
+    lastTick = ts;
+  }
+  requestAnimationFrame(animLoop);
+}
+
+// Init — read address from hash or query param, else randomise
+buildSummaryTable();
+const initAddr = window.location.hash.slice(1) ||
+                 new URLSearchParams(window.location.search).get('addr') || '';
+if (/^[0-9a-fA-F]{4,}$/.test(initAddr)) {
+  currentParts = addressToLocation(initAddr);
+} else {
+  currentParts = LEVELS.map((_, i) => randomLevelParts(currentParts, i)[i]);
+}
+currentIdx = 0;
+renderUI();
+requestAnimationFrame(animLoop);
+</script>
+</body>
+</html>

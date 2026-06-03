@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Find Your Video — The Video Library of Babel</title>
+<style>
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+#painter-canvas { cursor: crosshair; }
+.addr {
+  font-family: monospace; font-size: 10px;
+  word-break: break-all; background: #fffff8;
+  color: black; border: 1px solid #aaa; width: 100%;
+}
+.swatch { width: 14px; height: 14px; display: inline-block; cursor: pointer; vertical-align: top; }
+.swatch.sel { outline: 2px solid black; }
+.frame-tab-active { font-weight: bold; text-decoration: underline; }
+@media (max-width: 640px) {
+  .layout > tbody > tr { display: block; }
+  .layout > tbody > tr > td { display: block; width: 100% !important; box-sizing: border-box; }
+  #painter-canvas { max-width: 100%; aspect-ratio: 1; height: auto; }
+  #palette { width: 100% !important; }
+}
+</style>
+</head>
+<body bgcolor="white" text="black" link="navy" vlink="purple">
+<div style="padding:10px">
+
+<font size="2">[ <a href="index.html">HOME</a> | <a href="player.html">PLAYER</a> | <a href="browse.html">BROWSE</a> | <b>FIND</b> | <a href="about.html">ABOUT</a> ]</font>
+<hr>
+
+<b>FIND YOUR VIDEO</b>
+<br><br>
+<font size="2">
+Upload a video or paint frames below. Every possible video already exists in this library.<br>
+This tool reveals its address.
+</font>
+<br><br>
+
+<b>Upload a video:</b><br>
+<font size="2" color="#555">MP4 or MOV. On mobile you can also select from your camera roll or record a new clip.</font><br>
+<input type="file" id="video-upload" accept="video/*"
+  onchange="handleVideoUpload(this)">
+<br>
+<span id="upload-status"></span>
+<br><br>
+
+<b>Or paint it manually:</b>
+<br><br>
+
+<table class="layout" cellpadding="8" cellspacing="2" bgcolor="#f9f9f4">
+<tr valign="top">
+<td>
+  <b>FRAME:</b><br>
+  <div id="frame-tabs"></div>
+  <br>
+  <canvas id="painter-canvas" width="320" height="320"
+    style="border:1px solid #333; display:block;"></canvas>
+  <br>
+  <font size="1" color="#666">Click or drag to paint pixels</font><br><br>
+  <input type="button" value="Clear Frame" onclick="clearPainterFrame()">
+  <input type="button" value="Clear All" onclick="clearAllFrames()">
+  <input type="button" value="Copy to Next Frame" onclick="copyFrameForward()">
+</td>
+<td>
+  <b>PALETTE (256 colors):</b><br><br>
+  <div id="palette" style="width:232px; line-height:0; border:1px solid #aaa;"></div>
+  <br>
+  Selected color:
+  &nbsp;
+  <span id="color-preview"
+    style="display:inline-block; width:28px; height:28px; border:1px solid #333; vertical-align:middle;"></span>
+  &nbsp;
+  #<span id="sel-color-num">0</span>
+</td>
+</tr>
+</table>
+
+<br>
+<input type="button" value="COMPUTE ADDRESS" onclick="computeAddress()"
+  style="font-size:14px; padding:6px 12px;">
+<br><br>
+
+<b>YOUR VIDEO'S ADDRESS IN THE LIBRARY:</b><br>
+<textarea id="found-address" class="addr" rows="5" readonly spellcheck="false"
+  placeholder="Click COMPUTE ADDRESS to find where your video lives..."></textarea>
+<br>
+<input type="button" value="OPEN IN PLAYER" onclick="openInPlayer()">
+&nbsp;
+<input type="button" value="VIEW IN LIBRARY BROWSER" onclick="openInBrowser()">
+
+</div>
+<script src="babel.js"></script>
+<script>
+// ── Painter ──────────────────────────────────────────────────────
+const pFrames = Array.from({ length: FRAMES }, () => new Uint8Array(W * H));
+let pFrame = 0, selColor = 0, painting = false;
+
+const pCanvas  = document.getElementById('painter-canvas');
+const pCtx     = pCanvas.getContext('2d');
+const pOff     = Object.assign(document.createElement('canvas'), { width: W, height: H });
+const pOffCtx  = pOff.getContext('2d');
+
+function drawPainterFrame() {
+  const id = pOffCtx.createImageData(W, H);
+  const data = pFrames[pFrame];
+  for (let i = 0; i < W * H; i++) {
+    const [r, g, b] = PALETTE[data[i]];
+    id.data[i*4]=r; id.data[i*4+1]=g; id.data[i*4+2]=b; id.data[i*4+3]=255;
+  }
+  pOffCtx.putImageData(id, 0, 0);
+  pCtx.imageSmoothingEnabled = false;
+  pCtx.drawImage(pOff, 0, 0, pCanvas.width, pCanvas.height);
+}
+
+function paintAt(cx, cy) {
+  const rect = pCanvas.getBoundingClientRect();
+  const x = Math.floor((cx - rect.left) / pCanvas.clientWidth  * W);
+  const y = Math.floor((cy - rect.top)  / pCanvas.clientHeight * H);
+  if (x < 0 || x >= W || y < 0 || y >= H) return;
+  pFrames[pFrame][y * W + x] = selColor;
+  drawPainterFrame();
+}
+
+pCanvas.addEventListener('mousedown', e => { painting = true; paintAt(e.clientX, e.clientY); });
+pCanvas.addEventListener('mousemove', e => { if (painting) paintAt(e.clientX, e.clientY); });
+document.addEventListener('mouseup',  () => { painting = false; });
+pCanvas.addEventListener('touchstart', e => {
+  e.preventDefault(); painting = true;
+  paintAt(e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: false });
+pCanvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (painting) paintAt(e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: false });
+document.addEventListener('touchend', () => { painting = false; });
+
+function switchPainterFrame(n) {
+  pFrame = n;
+  document.querySelectorAll('.frame-tab').forEach((b, i) =>
+    b.className = 'frame-tab' + (i === n ? ' frame-tab-active' : ''));
+  drawPainterFrame();
+}
+function clearPainterFrame() { pFrames[pFrame].fill(0); drawPainterFrame(); }
+function clearAllFrames()    { pFrames.forEach(f => f.fill(0)); drawPainterFrame(); }
+function copyFrameForward()  {
+  if (pFrame < FRAMES - 1) {
+    pFrames[pFrame + 1].set(pFrames[pFrame]);
+    switchPainterFrame(pFrame + 1);
+  }
+}
+
+function computeAddress() {
+  // pFrames holds what the user sees (display space).
+  // Apply inverse cipher to recover the raw address bytes.
+  const displayBytes = new Uint8Array(N);
+  for (let f = 0; f < FRAMES; f++) displayBytes.set(pFrames[f], f * W * H);
+  document.getElementById('found-address').value = bytesToHex(displayToAddress(displayBytes));
+}
+
+function openInPlayer() {
+  const h = document.getElementById('found-address').value.trim();
+  if (h) window.location.href = 'player.html#' + h;
+}
+function openInBrowser() {
+  const h = document.getElementById('found-address').value.trim();
+  if (h) window.location.href = 'browse.html#' + h;
+}
+
+// ── Palette UI ────────────────────────────────────────────────────
+(function buildPalette() {
+  const pal = document.getElementById('palette');
+  for (let i = 0; i < 256; i++) {
+    const [r, g, b] = PALETTE[i];
+    const s = document.createElement('span');
+    s.className = 'swatch' + (i === 0 ? ' sel' : '');
+    s.style.background = 'rgb(' + r + ',' + g + ',' + b + ')';
+    s.title = '#' + i;
+    s.addEventListener('click', () => {
+      selColor = i;
+      document.querySelectorAll('.swatch').forEach(x => x.classList.remove('sel'));
+      s.classList.add('sel');
+      document.getElementById('sel-color-num').textContent = i;
+      document.getElementById('color-preview').style.background = 'rgb(' + r + ',' + g + ',' + b + ')';
+    });
+    pal.appendChild(s);
+  }
+  const [r0, g0, b0] = PALETTE[0];
+  document.getElementById('color-preview').style.background = 'rgb(' + r0 + ',' + g0 + ',' + b0 + ')';
+})();
+
+(function buildFrameTabs() {
+  const tabs = document.getElementById('frame-tabs');
+  for (let i = 0; i < FRAMES; i++) {
+    const btn = document.createElement('input');
+    btn.type = 'button'; btn.value = 'F' + (i + 1);
+    btn.className = 'frame-tab' + (i === 0 ? ' frame-tab-active' : '');
+    btn.onclick = () => switchPainterFrame(i);
+    tabs.appendChild(btn);
+    tabs.appendChild(document.createTextNode(' '));
+  }
+})();
+
+// ── Video upload ──────────────────────────────────────────────────
+async function handleVideoUpload(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const status = document.getElementById('upload-status');
+  status.textContent = 'Loading video...';
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true; video.preload = 'auto';
+  const tmpCanvas = Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const tmpCtx = tmpCanvas.getContext('2d', { willReadFrequently: true });
+  try {
+    await new Promise((resolve, reject) => {
+      video.addEventListener('loadedmetadata', resolve, { once: true });
+      video.addEventListener('error', () => reject(new Error('Could not load video')), { once: true });
+      video.src = url; video.load();
+    });
+    const dur = isFinite(video.duration) && video.duration > 0 ? video.duration : FRAMES;
+    const times = Array.from({ length: FRAMES }, (_, i) =>
+      dur >= FRAMES ? i : (i / FRAMES) * dur);
+    for (let f = 0; f < FRAMES; f++) {
+      status.textContent = 'Extracting frame ' + (f + 1) + ' of ' + FRAMES + '...';
+      await new Promise(resolve => {
+        video.addEventListener('seeked', resolve, { once: true });
+        video.currentTime = times[f];
+      });
+      tmpCtx.drawImage(video, 0, 0, W, H);
+      const { data } = tmpCtx.getImageData(0, 0, W, H);
+      for (let i = 0; i < W * H; i++)
+        pFrames[f][i] = nearestPalette(data[i*4], data[i*4+1], data[i*4+2]);
+    }
+    URL.revokeObjectURL(url);
+    switchPainterFrame(0);
+    computeAddress();
+    status.textContent = FRAMES + ' frames extracted. Address computed below.';
+  } catch (err) {
+    URL.revokeObjectURL(url);
+    status.textContent = 'Error: ' + err.message;
+  }
+}
+
+// Init — pre-fill painter from hash or query param if present
+const urlAddr = window.location.hash.slice(1) ||
+                new URLSearchParams(window.location.search).get('addr') || '';
+if (/^[0-9a-fA-F]{4,}$/.test(urlAddr)) {
+  // Raw address → display bytes for the painter canvas
+  const displayBytes = addressToDisplay(hexToBytes(urlAddr));
+  for (let i = 0; i < N; i++) pFrames[Math.floor(i / (W*H))][i % (W*H)] = displayBytes[i];
+  drawPainterFrame();
+  document.getElementById('found-address').value = urlAddr;
+}
+drawPainterFrame();
+</script>
+</body>
+</html>

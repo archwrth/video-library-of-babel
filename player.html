@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Player — The Video Library of Babel</title>
+<style>
+canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
+.addr {
+  font-family: monospace; font-size: 10px;
+  word-break: break-all; background: #fffff8;
+  color: black; border: 1px solid #aaa; width: 100%;
+}
+@media (max-width: 640px) {
+  .layout > tbody > tr { display: block; }
+  .layout > tbody > tr > td { display: block; width: 100% !important; box-sizing: border-box; text-align: left !important; }
+  #video-canvas { max-width: 100%; aspect-ratio: 1; height: auto; }
+}
+</style>
+</head>
+<body bgcolor="white" text="black" link="navy" vlink="purple">
+<div style="padding:10px">
+
+<font size="2">[ <a href="index.html">HOME</a> | <b>PLAYER</b> | <a href="browse.html">BROWSE</a> | <a href="find.html">FIND</a> | <a href="about.html">ABOUT</a> ]</font>
+<hr>
+
+<b>VIDEO PLAYER</b>
+<br><br>
+
+<table class="layout" width="100%" cellpadding="8" cellspacing="2" bgcolor="#f9f9f4">
+<tr valign="top">
+<td width="55%">
+  <b>ADDRESS (HEX):</b><br>
+  <textarea id="address-input" class="addr" rows="7" spellcheck="false"
+    placeholder="Enter a hex address here, or click RANDOM below..."></textarea>
+  <br>
+  <input type="button" value="LOAD" onclick="loadFromInput()">
+  <input type="button" value="RANDOM" onclick="doRandom()">
+  <input type="button" value="&lt; PREV" onclick="doPrev()">
+  <input type="button" value="NEXT &gt;" onclick="doNext()">
+  <br><br>
+  <font size="2" color="#555">
+    Length: <span id="addr-len">0</span> / 65,536 hex chars<br>
+    Space: 256<sup>32768</sup> &asymp; 10<sup>78,913</sup> possible videos
+  </font>
+  <br><br>
+  <b>Presets:</b><br>
+  <input type="button" value="Address Zero" onclick="loadAddress('0'.repeat(65536))">
+  <input type="button" value="Address Max" onclick="loadAddress('f'.repeat(65536))">
+  <br><br>
+  <input type="button" value="COPY LINK" onclick="copyLink()">
+  &nbsp;
+  <font size="1" color="#555" id="copy-msg"></font>
+  <br><br>
+  <font size="2"><a id="browse-link" href="browse.html">View in library browser &rarr;</a></font>
+</td>
+<td align="center">
+  <canvas id="video-canvas" width="320" height="320"
+    style="border:1px solid #333; display:block; margin:0 auto;"></canvas>
+  <br>
+  <span id="frame-counter">Frame: 1 / 8</span>
+  &nbsp;&nbsp;
+  <input type="button" value="PAUSE" id="play-btn" onclick="togglePlay()">
+  <input type="button" value="|&lt;" title="Back one frame" onclick="stepFrame(-1)">
+  <input type="button" value="&gt;|" title="Forward one frame" onclick="stepFrame(1)">
+  &nbsp;&nbsp;
+  Speed: <select onchange="speedMult = parseFloat(this.value)">
+    <option value="0.25">0.25x</option>
+    <option value="0.5">0.5x</option>
+    <option value="1" selected>1x</option>
+    <option value="2">2x</option>
+    <option value="4">4x</option>
+  </select>
+</td>
+</tr>
+</table>
+
+</div>
+<script src="babel.js"></script>
+<script>
+const canvas = document.getElementById('video-canvas');
+let vidBytes = new Uint8Array(N);
+let vidFrame = 0, playing = true, lastTick = 0, speedMult = 1;
+
+function loadAddress(hex) {
+  vidBytes = hexToBytes(hex);
+  const h = bytesToHex(vidBytes);
+  document.getElementById('address-input').value = h;
+  document.getElementById('addr-len').textContent = h.length.toLocaleString();
+  document.getElementById('browse-link').href = 'browse.html#' + h;
+  history.replaceState(null, '', '#' + h);
+  vidFrame = 0; lastTick = 0;
+  renderFrame(vidBytes, 0, canvas);
+  document.getElementById('frame-counter').textContent = 'Frame: 1 / ' + FRAMES;
+}
+
+function copyLink() {
+  navigator.clipboard.writeText(window.location.href).then(() => {
+    const el = document.getElementById('copy-msg');
+    el.textContent = 'Link copied.';
+    setTimeout(() => { el.textContent = ''; }, 3000);
+  });
+}
+
+function loadFromInput() { loadAddress(document.getElementById('address-input').value.trim()); }
+function doRandom()      { loadAddress(randomAddress()); }
+function doNext()        { loadAddress(stepAddress(document.getElementById('address-input').value.trim() || '0', 1)); }
+function doPrev()        { loadAddress(stepAddress(document.getElementById('address-input').value.trim() || '0', -1)); }
+
+function togglePlay() {
+  playing = !playing;
+  document.getElementById('play-btn').value = playing ? 'PAUSE' : 'PLAY';
+}
+function stepFrame(d) {
+  vidFrame = (vidFrame + d + FRAMES) % FRAMES;
+  renderFrame(vidBytes, vidFrame, canvas);
+  document.getElementById('frame-counter').textContent = 'Frame: ' + (vidFrame+1) + ' / ' + FRAMES;
+}
+
+function animLoop(ts) {
+  if (playing && ts - lastTick >= 1000 / (FPS * speedMult)) {
+    vidFrame = (vidFrame + 1) % FRAMES;
+    renderFrame(vidBytes, vidFrame, canvas);
+    document.getElementById('frame-counter').textContent = 'Frame: ' + (vidFrame+1) + ' / ' + FRAMES;
+    lastTick = ts;
+  }
+  requestAnimationFrame(animLoop);
+}
+
+document.getElementById('address-input').addEventListener('input', function() {
+  document.getElementById('addr-len').textContent =
+    this.value.replace(/[^0-9a-fA-F]/g, '').length.toLocaleString();
+});
+
+// Load from hash or query param, else randomise
+const initAddr = window.location.hash.slice(1) ||
+                 new URLSearchParams(window.location.search).get('addr') || '';
+if (/^[0-9a-fA-F]{4,}$/.test(initAddr)) loadAddress(initAddr);
+else loadAddress(randomAddress());
+
+requestAnimationFrame(animLoop);
+</script>
+</body>
+</html>
