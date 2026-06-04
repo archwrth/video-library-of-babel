@@ -12,8 +12,9 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
   color: black; border: 1px solid #aaa; width: 100%;
 }
 @media (max-width: 640px) {
-  .layout > tbody > tr { display: block; }
+  .layout > tbody > tr { display: flex; flex-direction: column; }
   .layout > tbody > tr > td { display: block; width: 100% !important; box-sizing: border-box; text-align: left !important; }
+  .layout > tbody > tr > td:last-child { order: -1; }
   #video-canvas { max-width: 100%; aspect-ratio: 1; height: auto; }
 }
 </style>

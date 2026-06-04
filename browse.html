@@ -9,8 +9,9 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 .dot { cursor: pointer; margin: 0 1px; }
 .dot:hover { text-decoration: underline; }
 @media (max-width: 640px) {
-  .layout > tbody > tr { display: block; }
+  .layout > tbody > tr { display: flex; flex-direction: column; }
   .layout > tbody > tr > td { display: block; width: 100% !important; box-sizing: border-box; text-align: left !important; }
+  .layout > tbody > tr > td:last-child { order: -1; }
   #browse-canvas { max-width: 100%; aspect-ratio: 1; height: auto; }
   #progress-bar { word-break: break-all; line-height: 2; }
 }
@@ -100,15 +101,10 @@ canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
 <script src="babel.js"></script>
 <script>
 const canvas = document.getElementById('browse-canvas');
-let currentParts = LEVELS.map(lvl => '0'.repeat(lvl.bytes * 2));
+let currentCounters = newCounters();
 let currentIdx = 0;
 let vidBytes = new Uint8Array(N);
 let vidFrame = 0, playing = true, lastTick = 0, speedMult = 1;
-
-// Format first 8 bytes of a level hex value as "XX XX XX XX XX XX XX XX"
-function callNo(hex) {
-  return (hex || '').padStart(16, '0').slice(0, 16).toUpperCase().match(/.{2}/g).join(' ');
-}
 
 function buildSummaryTable() {
   const tbl = document.getElementById('summary-table');
@@ -124,27 +120,23 @@ function buildSummaryTable() {
 }
 
 function renderUI() {
-  const lvl   = LEVELS[currentIdx];
-  const addr  = locationToAddress(currentParts);
-  vidBytes    = hexToBytes(addr);
-  vidFrame    = 0; lastTick = 0;
+  const lvl = LEVELS[currentIdx];
+  vidBytes  = expandAllCounters(currentCounters);
+  vidFrame  = 0; lastTick = 0;
   renderFrame(vidBytes, 0, canvas);
   document.getElementById('frame-counter').textContent = 'Frame: 1 / ' + FRAMES;
 
-  // Main level card
   document.getElementById('lvl-name').textContent = lvl.name.toUpperCase();
   document.getElementById('lvl-num').textContent  = 'level ' + (currentIdx + 1) + ' of ' + LEVELS.length;
   document.getElementById('lvl-desc').textContent = lvl.desc;
-  document.getElementById('lvl-code').textContent = callNo(currentParts[currentIdx]);
+  document.getElementById('lvl-code').textContent = formatCounter(currentCounters[currentIdx]);
 
-  // Progress bar — ● visited/current, ○ future; each clickable
   document.getElementById('progress-bar').innerHTML =
     LEVELS.map((l, i) => {
       const sym = i < currentIdx ? '&#11044;' : i === currentIdx ? '&#9658;' : '&#9675;';
       return '<span class="dot" onclick="goTo(' + i + ')" title="' + l.name + '">' + sym + '</span>';
     }).join(' ') + '&nbsp;&nbsp;<font color="#555">&mdash; ' + lvl.name + '</font>';
 
-  // Ascend / descend buttons
   document.getElementById('btn-ascend').innerHTML = currentIdx > 0
     ? '<input type="button" value="&#8593; ASCEND TO ' + LEVELS[currentIdx-1].name.toUpperCase() + '" onclick="goTo(' + (currentIdx-1) + ')">'
     : '';
@@ -152,32 +144,43 @@ function renderUI() {
     ? '<input type="button" value="&#8595; DESCEND TO ' + LEVELS[currentIdx+1].name.toUpperCase() + '" onclick="goTo(' + (currentIdx+1) + ')">'
     : '<input type="button" value="&#9658; VIEW THIS REEL IN PLAYER" onclick="openInPlayer()" style="font-size:13px;">';
 
-  // Summary table: highlight current row, show call numbers
   LEVELS.forEach((l, i) => {
     const nameEl = document.getElementById('sum-name-' + i);
     const codeEl = document.getElementById('sum-code-' + i);
     if (!nameEl) return;
-    nameEl.innerHTML       = i === currentIdx ? '<b>' + l.name + '</b>' : l.name;
-    codeEl.textContent     = callNo(currentParts[i]);
+    nameEl.innerHTML = i === currentIdx ? '<b>' + l.name + '</b>' : l.name;
+    codeEl.textContent = formatCounter(currentCounters[i]);
     nameEl.closest('tr').style.background = i === currentIdx ? '#fffff0' : '';
   });
 
-  // Persist address in URL hash so this exact location is shareable
-  history.replaceState(null, '', '#' + addr);
+  history.replaceState(null, '', '#' + countersToUrl(currentCounters));
 }
 
-function goTo(i)    { currentIdx = i; renderUI(); }
-function doPrev()   { currentParts = stepLevelParts(currentParts, currentIdx, -1); renderUI(); }
-function doNext()   { currentParts = stepLevelParts(currentParts, currentIdx,  1); renderUI(); }
-function doRand()   { currentParts = randomLevelParts(currentParts, currentIdx);   renderUI(); }
+function stepCurrent(dir) {
+  const next = currentCounters.map(c => new Uint8Array(c));
+  const c = next[currentIdx];
+  if (dir > 0) {
+    for (let i = 0; i < 8; i++) { if (c[i] < 255) { c[i]++; break; } c[i] = 0; }
+  } else {
+    for (let i = 0; i < 8; i++) { if (c[i] > 0) { c[i]--; break; } c[i] = 255; }
+  }
+  currentCounters = next;
+}
 
-function randomAll() {
-  currentParts = LEVELS.map((_, i) => randomLevelParts(currentParts, i)[i]);
+function goTo(i)  { currentIdx = i; renderUI(); }
+function doPrev() { stepCurrent(-1); renderUI(); }
+function doNext() { stepCurrent( 1); renderUI(); }
+function doRand() {
+  const next = currentCounters.map(c => new Uint8Array(c));
+  crypto.getRandomValues(next[currentIdx]);
+  currentCounters = next;
   renderUI();
 }
 
+function randomAll() { currentCounters = newCounters(); renderUI(); }
+
 function openInPlayer() {
-  window.location.href = 'player.html#' + locationToAddress(currentParts);
+  window.location.href = 'player.html#' + bytesToHex(vidBytes);
 }
 
 function copyLink() {
@@ -207,15 +210,9 @@ function animLoop(ts) {
   requestAnimationFrame(animLoop);
 }
 
-// Init — read address from hash or query param, else randomise
 buildSummaryTable();
-const initAddr = window.location.hash.slice(1) ||
-                 new URLSearchParams(window.location.search).get('addr') || '';
-if (/^[0-9a-fA-F]{4,}$/.test(initAddr)) {
-  currentParts = addressToLocation(initAddr);
-} else {
-  currentParts = LEVELS.map((_, i) => randomLevelParts(currentParts, i)[i]);
-}
+const initHash = window.location.hash.slice(1) || new URLSearchParams(window.location.search).get('addr') || '';
+currentCounters = urlToCounters(initHash) || newCounters();
 currentIdx = 0;
 renderUI();
 requestAnimationFrame(animLoop);

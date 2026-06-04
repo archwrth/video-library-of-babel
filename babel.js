@@ -152,6 +152,69 @@ function randomLevelParts(parts, idx) {
   return next;
 }
 
+// ── Browse counter expansion ─────────────────────────────────────
+// Browse uses 16 × 8-byte counters (128 bytes total) instead of the
+// raw 32768-byte address. Each counter is expanded to the level's byte
+// count via a seeded PRNG. A 1-byte change in any counter triggers the
+// xorshift avalanche, changing ~50 % of that level's output bytes →
+// all 8 frames change visibly.
+
+function expandLevel(levelIdx, counterU8) {
+  const outLen = LEVELS[levelIdx].bytes;
+  const out    = new Uint8Array(outLen);
+  // Mix level index and all 8 counter bytes into a 32-bit state
+  let s = 0x9e3779b9 ^ ((levelIdx + 1) * 0x517cc1b7);
+  for (let i = 0; i < 8; i++) {
+    s = _xorshift(s + counterU8[i] * 0x9e3779b9 + i * 0x6c62272f);
+  }
+  s = _xorshift(s); s = _xorshift(s); s = _xorshift(s); // warm up
+  for (let i = 0; i < outLen; i++) { s = _xorshift(s); out[i] = s & 0xff; }
+  return out;
+}
+
+function expandAllCounters(counters) {
+  // counters: Array<Uint8Array(8)> length 16
+  const out = new Uint8Array(N);
+  let offset = 0;
+  LEVELS.forEach((lvl, i) => {
+    out.set(expandLevel(i, counters[i]), offset);
+    offset += lvl.bytes;
+  });
+  return out;
+}
+
+// Encode 16 × 8-byte counters as base64url (~172 chars — WhatsApp safe)
+function countersToUrl(counters) {
+  const bytes = new Uint8Array(128);
+  counters.forEach((c, i) => bytes.set(c, i * 8));
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
+function urlToCounters(b64) {
+  try {
+    const padded = b64.replace(/-/g, '+').replace(/_/g, '/');
+    const s = atob(padded + '='.repeat((4 - padded.length % 4) % 4));
+    if (s.length < 128) return null;
+    return Array.from({length: 16}, (_, i) =>
+      Uint8Array.from({length: 8}, (_, j) => s.charCodeAt(i * 8 + j)));
+  } catch { return null; }
+}
+
+function newCounters() {
+  return Array.from({length: 16}, () => {
+    const c = new Uint8Array(8); crypto.getRandomValues(c); return c;
+  });
+}
+
+function zeroCounters() {
+  return Array.from({length: 16}, () => new Uint8Array(8));
+}
+
+function formatCounter(c) {
+  return Array.from(c, b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+}
+
 // ── Rendering ────────────────────────────────────────────────────
 const _off    = Object.assign(document.createElement('canvas'), { width: W, height: H });
 const _offCtx = _off.getContext('2d');
